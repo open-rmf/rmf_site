@@ -6112,9 +6112,9 @@ dependencies = [
 
 [[package]]
 name = "sdformat"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e959bb7ad79cc7bb46da5b9959e2823a8e8cba861cf18fa650a0f4c55388561"
+checksum = "827d66771f7bc0555c0c84c4b019f686f021297f82f4e4a91a79473d0b285a3f"
 dependencies = [
  "convert_case",
  "nalgebra 0.32.6",
