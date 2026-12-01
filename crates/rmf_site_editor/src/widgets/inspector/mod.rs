@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
-*/
+ */
 
 pub mod inspect_associated_graphs;
 pub use inspect_associated_graphs::*;
@@ -229,6 +229,10 @@ impl Plugin for StandardInspectorPlugin {
                     InspectModelPropertyPlugin::<InspectModelAssetSource, AssetSource>::new(
                         "Asset Source".to_string(),
                     ),
+                    InspectModelPropertyPlugin::<
+                        InspectModelIsBaseOccupancyGrid,
+                        KnownObstacle,
+                    >::new("Base Occupancy Grid".to_string()),
                     InspectRobotPropertiesPlugin::default(),
                     InspectRobotPropertyPlugin::<InspectMobility, Mobility>::new(),
                     InspectRobotPropertyPlugin::<InspectCollision, Collision>::new(),
