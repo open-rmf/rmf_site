@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
-*/
+ */
 
 use crate::{Recall, RefTrait};
 #[cfg(feature = "bevy")]
@@ -597,6 +597,18 @@ pub struct IsStatic(pub bool);
 impl Default for IsStatic {
     fn default() -> Self {
         IsStatic(false)
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(transparent)]
+#[cfg_attr(feature = "bevy", derive(Component, Deref, DerefMut, Reflect))]
+#[cfg_attr(feature = "bevy", reflect(Component))]
+pub struct KnownObstacle(pub bool);
+
+impl Default for KnownObstacle {
+    fn default() -> Self {
+        KnownObstacle(true)
     }
 }
 
