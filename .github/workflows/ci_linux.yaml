@@ -21,11 +21,11 @@ jobs:
     - name: Test rmf_site_format
       run: |
         cd crates/rmf_site_format
-        cargo test -p rmf_site_editor -- --nocapture
+        cargo test -- --nocapture
     - name: Test rmf_site_editor
       run: |
         cd crates/rmf_site_editor
-        cargo test -p rmf_site_editor -- --nocapture
+        cargo test -- --nocapture
 
   build_with_colcon:
     runs-on: ubuntu-latest

@@ -27,12 +27,12 @@ jobs:
     - name: Test rmf_site_format
       run: |
         cd crates/rmf_site_format
-        cargo test -p rmf_site_editor -- --nocapture
+        cargo test -- --nocapture
 
     - name: Test rmf_site_editor
       run: |
         rustc -Vv
         cargo -V
-        cargo test -p rmf_site_editor -- --nocapture
+        cargo test -- --nocapture
       shell: cmd
 
