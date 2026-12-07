@@ -2167,7 +2167,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(Autoload::file(original.clone(), None))
             .add_plugins(SiteEditor::default().save_as_path(Some(destination.clone())))
-            .add_plugins(TestTimeoutPlugin::new(Duration::from_secs(10)));
+            .add_plugins(TestTimeoutPlugin::default());
 
         // Run until the file is saved or until the timeout occurs
         app.run();
