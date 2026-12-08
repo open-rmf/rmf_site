@@ -30,6 +30,12 @@ jobs:
         cargo test -- --nocapture
 
     - name: Test rmf_site_editor
+      env:
+        # Force the OpenGL backend (works via the software rasterizer on headless
+        # Windows runners); avoids wgpu-core D3D12/Vulkan submission watchdog panics.
+        WGPU_ALLOWED_BACKENDS: "gl"
+        # Raise wgpu-core's submission watchdog so a slow CI GPU doesn't hard-panic.
+        WGPU_SUBMISSION_TIMEOUT_MS: "60000"
       run: |
         rustc -Vv
         cargo -V
