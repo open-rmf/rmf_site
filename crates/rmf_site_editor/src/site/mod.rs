@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
-*/
+ */
 
 pub mod anchor;
 pub use anchor::*;
@@ -263,6 +263,7 @@ impl Plugin for SitePlugin {
             ChangePlugin::<ReverseLane>::default(),
             RecallPlugin::<RecallReverseLane>::default(),
             ChangePlugin::<NameOfSite>::default(),
+            ChangePlugin::<BaseSdf>::default(),
             ChangePlugin::<NameInSite>::default(),
             ChangePlugin::<Pose>::default(),
             ChangePlugin::<Scale>::default(),
