@@ -440,6 +440,12 @@ pub fn validate_base_sdf_xml(xml: &str) -> Result<SdfRoot, SdfConversionError> {
     Ok(root)
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SdfExportOptions {
+    /// Exclude model instances whose affiliated model description has the `Robot` property.
+    pub exclude_robots: bool,
+}
+
 impl Site {
     pub fn to_sdf(&self) -> Result<SdfRoot, SdfConversionError> {
         let base_xml = match &self.properties.base_sdf {
@@ -471,11 +477,20 @@ impl Site {
             }
             BaseSdf::Xml(xml) => Some(xml.clone()),
         };
-        self.to_sdf_with_base_xml(base_xml.as_deref())
+        self.to_sdf_with_base_xml_and_options(base_xml.as_deref(), SdfExportOptions::default())
     }
+
     pub fn to_sdf_with_base_xml(
         &self,
         base_sdf_xml: Option<&str>,
+    ) -> Result<SdfRoot, SdfConversionError> {
+        self.to_sdf_with_base_xml_and_options(base_sdf_xml, SdfExportOptions::default())
+    }
+
+    pub fn to_sdf_with_base_xml_and_options(
+        &self,
+        base_sdf_xml: Option<&str>,
+        options: SdfExportOptions,
     ) -> Result<SdfRoot, SdfConversionError> {
         let get_anchor = |id: u32| -> Result<&Anchor, SdfConversionError> {
             self.get_anchor(id)
@@ -575,6 +590,10 @@ impl Site {
                     self.model_descriptions.get(&model_description_id).ok_or(
                         SdfConversionError::BrokenModelDescriptionReference(*model_instance_id),
                     )?;
+
+                if options.exclude_robots && self.robots.contains_key(&model_description_id) {
+                    continue;
+                }
 
                 let mut added = false;
                 // TODO(luca) We need this because there is no concept of ingestor or dispenser in
@@ -1202,5 +1221,178 @@ mod tests {
             site.to_sdf().unwrap_err(),
             super::SdfConversionError::CorruptedBaseSdf(_)
         ));
+    }
+
+    #[test]
+    fn serialize_sdf_excludes_robots_when_enabled() {
+        use crate::{
+            Affiliation, AssetSource, ExportData, Inclusion, InstanceModifier, IsStatic,
+            ModelDescriptionBundle, ModelInstance, ModelProperty, NameInSite, Parented, Pose,
+            Robot, Scenario, SdfExportOptions, Site,
+        };
+        use sdformat::{ElementData, ElementMap, XmlElement};
+        use std::collections::HashMap;
+
+        let mut site = Site::blank_L1("robot_filter_test".to_owned());
+        let level_id = *site.levels.keys().next().unwrap();
+
+        // 1. Static scene object (non-robot)
+        site.model_descriptions.insert(
+            10,
+            ModelDescriptionBundle {
+                name: NameInSite("workcell".to_owned()),
+                source: ModelProperty(AssetSource::Search("workcell".to_owned())),
+                is_static: ModelProperty(IsStatic(true)),
+                ..Default::default()
+            },
+        );
+        // 2. Non-static dynamic prop (non-robot, e.g., cart/pallet)
+        site.model_descriptions.insert(
+            11,
+            ModelDescriptionBundle {
+                name: NameInSite("cart".to_owned()),
+                source: ModelProperty(AssetSource::Search("cart".to_owned())),
+                is_static: ModelProperty(IsStatic(false)),
+                ..Default::default()
+            },
+        );
+        // 3. Slotcar robot
+        site.model_descriptions.insert(
+            12,
+            ModelDescriptionBundle {
+                name: NameInSite("slotcar_bot".to_owned()),
+                source: ModelProperty(AssetSource::Search("slotcar_bot".to_owned())),
+                is_static: ModelProperty(IsStatic(false)),
+                ..Default::default()
+            },
+        );
+        site.robots.insert(12, Robot::default());
+        // 4. Generic non-slotcar robot
+        site.model_descriptions.insert(
+            13,
+            ModelDescriptionBundle {
+                name: NameInSite("generic_bot".to_owned()),
+                source: ModelProperty(AssetSource::Search("generic_bot".to_owned())),
+                is_static: ModelProperty(IsStatic(false)),
+                ..Default::default()
+            },
+        );
+        site.robots.insert(13, Robot::default());
+
+        let mut slotcar_export = HashMap::new();
+        slotcar_export.insert(
+            "slotcar".to_owned(),
+            XmlElement {
+                data: ElementData::Nested(ElementMap::default()),
+                ..Default::default()
+            },
+        );
+
+        site.model_instances.insert(
+            100,
+            Parented {
+                parent: level_id,
+                bundle: ModelInstance {
+                    name: NameInSite("workcell_0".to_owned()),
+                    pose: Pose::default(),
+                    description: Affiliation(Some(10)),
+                    ..Default::default()
+                },
+            },
+        );
+        site.model_instances.insert(
+            101,
+            Parented {
+                parent: level_id,
+                bundle: ModelInstance {
+                    name: NameInSite("cart_0".to_owned()),
+                    pose: Pose::default(),
+                    description: Affiliation(Some(11)),
+                    ..Default::default()
+                },
+            },
+        );
+        site.model_instances.insert(
+            102,
+            Parented {
+                parent: level_id,
+                bundle: ModelInstance {
+                    name: NameInSite("slotcar_bot_0".to_owned()),
+                    pose: Pose::default(),
+                    description: Affiliation(Some(12)),
+                    export_data: ExportData(slotcar_export),
+                    ..Default::default()
+                },
+            },
+        );
+        site.model_instances.insert(
+            103,
+            Parented {
+                parent: level_id,
+                bundle: ModelInstance {
+                    name: NameInSite("generic_bot_0".to_owned()),
+                    pose: Pose::default(),
+                    description: Affiliation(Some(13)),
+                    ..Default::default()
+                },
+            },
+        );
+
+        let mut scenario = Scenario::default();
+        for id in [100, 101, 102, 103] {
+            scenario.instances.insert(
+                id,
+                InstanceModifier {
+                    inclusion: Some(Inclusion::Included),
+                    ..Default::default()
+                },
+            );
+        }
+        site.scenarios.insert(1, scenario);
+
+        // Default behavior (exclude_robots: false) keeps both robots and the dynamic prop
+        let with_robots = site
+            .to_sdf_with_base_xml_and_options(
+                None,
+                SdfExportOptions {
+                    exclude_robots: false,
+                },
+            )
+            .unwrap();
+        let world_with = &with_robots.world[0];
+        assert!(
+            world_with
+                .include
+                .iter()
+                .any(|inc| inc.name.as_deref() == Some("slotcar_bot_0"))
+        );
+        assert!(world_with.model.iter().any(|m| m.name == "generic_bot_0"));
+        assert!(world_with.model.iter().any(|m| m.name == "cart_0"));
+
+        // With exclude_robots: true, both robots are skipped while the dynamic prop and level remain
+        let without_robots = site
+            .to_sdf_with_base_xml_and_options(
+                None,
+                SdfExportOptions {
+                    exclude_robots: true,
+                },
+            )
+            .unwrap();
+        let world_without = &without_robots.world[0];
+        assert!(world_without.include.is_empty());
+        assert!(
+            !world_without
+                .model
+                .iter()
+                .any(|m| m.name == "generic_bot_0" || m.name == "slotcar_bot_0")
+        );
+        assert!(world_without.model.iter().any(|m| m.name == "cart_0"));
+        assert!(world_without.model.iter().any(|m| m.name == "L1"));
+
+        // Verify toggle_floors GUI plugin also omits excluded robots while retaining cart_0
+        let gui_xml = yaserde::ser::to_string(&without_robots).unwrap();
+        assert!(!gui_xml.contains("slotcar_bot_0"));
+        assert!(!gui_xml.contains("generic_bot_0"));
+        assert!(gui_xml.contains("cart_0"));
     }
 }

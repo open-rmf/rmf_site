@@ -22,8 +22,9 @@ use std::{future::Future, path::PathBuf};
 
 use crate::interaction::InteractionState;
 use crate::site::{DefaultFile, ImportNavGraphs, LoadSite, LoadSiteResult, SaveSite};
+use crate::widgets::SdfExportMenu;
 use crate::AppState;
-use rmf_site_format::{NameOfSite, Site};
+use rmf_site_format::{NameOfSite, SdfExportOptions, Site};
 
 /// Used as an event to command that a new workspace should be made the current one
 #[derive(Clone, Copy, Debug, Event)]
@@ -56,6 +57,7 @@ pub enum ExportFormat {
     Default,
     Sdf {
         base_sdf_path: Option<PathBuf>,
+        options: SdfExportOptions,
     },
     NavGraph,
     OccupancyGrid,
@@ -516,8 +518,8 @@ pub struct WorkspaceSavingServices {
     /// Opens a dialog to pick a folder and exports the requested workspace as an SDF.
     pub export_sdf_to_dialog: Service<(), ()>,
     /// Exports the requested workspace as an SDF in the requested path with an optional custom
-    /// base SDF file path.
-    pub export_sdf_to_path: Service<(PathBuf, Option<PathBuf>), ()>,
+    /// base SDF file path and export options.
+    pub export_sdf_to_path: Service<(PathBuf, Option<PathBuf>, SdfExportOptions), ()>,
     /// Opens a dialog to pick a folder and exports the nav graphs from the requested site.
     pub export_nav_graphs_to_dialog: Service<(), ()>,
     /// Exports the nav graphs from the requested site to the requested path.
@@ -585,19 +587,23 @@ impl FromWorld for WorkspaceSavingServices {
                 .then(save_workspace_to_path)
                 .connect(scope.terminate)
         });
+        let with_dialog_sdf_options =
+            |In(path): In<PathBuf>, sdf_menu: Option<Res<SdfExportMenu>>| {
+                let options = dialog_sdf_export_options(sdf_menu.as_deref());
+                (
+                    path,
+                    ExportFormat::Sdf {
+                        base_sdf_path: None,
+                        options,
+                    },
+                )
+            };
         let export_sdf_to_dialog = world.spawn_workflow(|scope, builder| {
             scope
                 .input
                 .chain(builder)
                 .then(pick_folder)
-                .map_block(|path| {
-                    (
-                        path,
-                        ExportFormat::Sdf {
-                            base_sdf_path: None,
-                        },
-                    )
-                })
+                .then(with_dialog_sdf_options.into_blocking_callback())
                 .then(send_file_save)
                 .connect(scope.terminate)
         });
@@ -605,7 +611,15 @@ impl FromWorld for WorkspaceSavingServices {
             scope
                 .input
                 .chain(builder)
-                .map_block(|(path, base_sdf_path)| (path, ExportFormat::Sdf { base_sdf_path }))
+                .map_block(|(path, base_sdf_path, options)| {
+                    (
+                        path,
+                        ExportFormat::Sdf {
+                            base_sdf_path,
+                            options,
+                        },
+                    )
+                })
                 .then(send_file_save)
                 .connect(scope.terminate)
         });
@@ -687,11 +701,16 @@ impl<'w, 's> WorkspaceSaver<'w, 's> {
     }
 
     /// Request to export the workspace as a sdf to provided folder with an optional custom base
-    /// SDF file path.
-    pub fn export_sdf_to_path(&mut self, path: PathBuf, base_sdf_path: Option<PathBuf>) {
+    /// SDF file path and export options.
+    pub fn export_sdf_to_path(
+        &mut self,
+        path: PathBuf,
+        base_sdf_path: Option<PathBuf>,
+        options: SdfExportOptions,
+    ) {
         self.commands
             .request(
-                (path, base_sdf_path),
+                (path, base_sdf_path, options),
                 self.workspace_saving.export_sdf_to_path,
             )
             .detach();
@@ -752,5 +771,31 @@ pub fn sync_workspace_visibility(
             }
         }
         recall.0 = current_workspace.root;
+    }
+}
+
+fn dialog_sdf_export_options(sdf_menu: Option<&SdfExportMenu>) -> SdfExportOptions {
+    SdfExportOptions {
+        exclude_robots: sdf_menu.is_some_and(|menu| menu.exclude_robots),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rmf_site_egui::FileMenu;
+
+    #[test]
+    fn dialog_sdf_export_options_reads_menu_toggle() {
+        assert!(!dialog_sdf_export_options(None).exclude_robots);
+
+        let mut world = World::new();
+        world.init_resource::<FileMenu>();
+        let mut menu = SdfExportMenu::from_world(&mut world);
+        assert!(!menu.exclude_robots);
+        assert!(!dialog_sdf_export_options(Some(&menu)).exclude_robots);
+
+        menu.exclude_robots = true;
+        assert!(dialog_sdf_export_options(Some(&menu)).exclude_robots);
     }
 }

@@ -29,7 +29,8 @@ use crate::site::{
     VisualMeshMarker,
 };
 use rmf_site_format::{
-    Affiliation, IsStatic, LevelElevation, LiftCabin, ModelMarker, NameInSite, SiteID, WallMarker,
+    Affiliation, IsStatic, LevelElevation, LiftCabin, ModelMarker, ModelProperty, NameInSite,
+    Robot, SdfExportOptions, SiteID, WallMarker,
 };
 
 #[derive(Deref, DerefMut)]
@@ -67,7 +68,12 @@ impl ExportHandlers {
     }
 }
 
-pub fn collect_site_meshes(world: &mut World, site: Entity, folder: &Path) -> Result<(), String> {
+pub fn collect_site_meshes(
+    world: &mut World,
+    site: Entity,
+    folder: &Path,
+    options: SdfExportOptions,
+) -> Result<(), String> {
     let mut state: SystemState<(
         Query<&Children>,
         Query<(&NameInSite, &LevelElevation, &Children)>,
@@ -75,6 +81,7 @@ pub fn collect_site_meshes(world: &mut World, site: Entity, folder: &Path) -> Re
         Query<&FloorSegments>,
         Query<(Option<&NameInSite>, &DoorSegments)>,
         Query<(&NameInSite, &IsStatic, &Affiliation<Entity>), (With<ModelMarker>, Without<Group>)>,
+        Query<(), (With<ModelProperty<Robot>>, With<ModelMarker>, With<Group>)>,
         Query<(), With<CollisionMeshMarker>>,
         Query<(), With<VisualMeshMarker>>,
         Query<(&Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
@@ -91,6 +98,7 @@ pub fn collect_site_meshes(world: &mut World, site: Entity, folder: &Path) -> Re
         q_floors,
         q_doors,
         q_models,
+        q_robot_descriptions,
         q_collisions,
         q_visuals,
         q_pbr,
@@ -190,6 +198,13 @@ pub fn collect_site_meshes(world: &mut World, site: Entity, folder: &Path) -> Re
                         transform: Some(level_tf.clone()),
                     });
                 } else if let Ok((name, is_static, affiliation)) = q_models.get(child) {
+                    if options.exclude_robots
+                        && affiliation
+                            .0
+                            .is_some_and(|description| q_robot_descriptions.contains(description))
+                    {
+                        continue;
+                    }
                     if **is_static {
                         // static meshes are incorporated directly into the world.
                         append_collisions_and_visuals(
@@ -459,4 +474,222 @@ struct ModelDescriptionMeshes<'a> {
     name: String,
     collisions: Vec<MeshData<'a>>,
     visuals: Vec<MeshData<'a>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::math::primitives::Cuboid;
+    use testdir::testdir;
+
+    fn spawn_model_with_mesh(
+        world: &mut World,
+        level: Entity,
+        description: Entity,
+        name: &str,
+        is_static: bool,
+        mesh_handle: Handle<Mesh>,
+        mat_handle: Handle<StandardMaterial>,
+    ) {
+        let model = world
+            .spawn((
+                NameInSite(name.to_owned()),
+                IsStatic(is_static),
+                Affiliation(Some(description)),
+                ModelMarker,
+                GlobalTransform::IDENTITY,
+                Transform::IDENTITY,
+                ChildOf(level),
+            ))
+            .id();
+        let visual_root = world
+            .spawn((
+                VisualMeshMarker,
+                GlobalTransform::IDENTITY,
+                Transform::IDENTITY,
+                ChildOf(model),
+            ))
+            .id();
+        world.spawn((
+            Mesh3d(mesh_handle.clone()),
+            MeshMaterial3d(mat_handle.clone()),
+            GlobalTransform::IDENTITY,
+            Transform::IDENTITY,
+            ChildOf(visual_root),
+        ));
+        let collision_root = world
+            .spawn((
+                CollisionMeshMarker,
+                GlobalTransform::IDENTITY,
+                Transform::IDENTITY,
+                ChildOf(model),
+            ))
+            .id();
+        world.spawn((
+            Mesh3d(mesh_handle),
+            MeshMaterial3d(mat_handle),
+            GlobalTransform::IDENTITY,
+            Transform::IDENTITY,
+            ChildOf(collision_root),
+        ));
+    }
+
+    #[test]
+    fn collect_site_meshes_excludes_robot_glbs_when_enabled() {
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let images = Assets::<Image>::default();
+        let mesh_handle = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+        let mat_handle = materials.add(StandardMaterial::default());
+        world.insert_resource(meshes);
+        world.insert_resource(materials);
+        world.insert_resource(images);
+
+        let site = world.spawn_empty().id();
+        let level = world
+            .spawn((
+                NameInSite("L1".to_owned()),
+                LevelElevation(0.0),
+                SiteID(4),
+                ChildOf(site),
+            ))
+            .id();
+
+        let prop_desc = world
+            .spawn((
+                NameInSite("cart".to_owned()),
+                ModelMarker,
+                Group,
+                SiteID(50),
+                ChildOf(site),
+            ))
+            .id();
+        let robot_desc = world
+            .spawn((
+                NameInSite("amr".to_owned()),
+                ModelMarker,
+                Group,
+                ModelProperty(Robot::default()),
+                SiteID(60),
+                ChildOf(site),
+            ))
+            .id();
+
+        spawn_model_with_mesh(
+            &mut world,
+            level,
+            prop_desc,
+            "cart_0",
+            false,
+            mesh_handle.clone(),
+            mat_handle.clone(),
+        );
+        spawn_model_with_mesh(
+            &mut world,
+            level,
+            robot_desc,
+            "amr_0",
+            false,
+            mesh_handle,
+            mat_handle,
+        );
+
+        let dir = testdir!();
+        let with_robots = dir.join("with_robots");
+        let without_robots = dir.join("without_robots");
+        std::fs::create_dir_all(&with_robots).unwrap();
+        std::fs::create_dir_all(&without_robots).unwrap();
+
+        collect_site_meshes(
+            &mut world,
+            site,
+            &with_robots,
+            SdfExportOptions {
+                exclude_robots: false,
+            },
+        )
+        .unwrap();
+        assert!(with_robots.join("model_50_visual.glb").is_file());
+        assert!(with_robots.join("model_50_collision.glb").is_file());
+        assert!(with_robots.join("model_60_visual.glb").is_file());
+        assert!(with_robots.join("model_60_collision.glb").is_file());
+
+        collect_site_meshes(
+            &mut world,
+            site,
+            &without_robots,
+            SdfExportOptions {
+                exclude_robots: true,
+            },
+        )
+        .unwrap();
+        assert!(without_robots.join("model_50_visual.glb").is_file());
+        assert!(without_robots.join("model_50_collision.glb").is_file());
+        assert!(!without_robots.join("model_60_visual.glb").exists());
+        assert!(!without_robots.join("model_60_collision.glb").exists());
+
+        // Also verify a robot accidentally marked static is excluded from level_<id>_*.glb
+        let static_robot_desc = world
+            .spawn((
+                NameInSite("static_amr".to_owned()),
+                ModelMarker,
+                Group,
+                ModelProperty(Robot::default()),
+                SiteID(61),
+                ChildOf(site),
+            ))
+            .id();
+        let mesh_handle = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Cuboid::new(1.0, 1.0, 1.0));
+        let mat_handle = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        spawn_model_with_mesh(
+            &mut world,
+            level,
+            static_robot_desc,
+            "static_amr_0",
+            true,
+            mesh_handle,
+            mat_handle,
+        );
+
+        let with_static_robot = dir.join("with_static_robot");
+        let without_static_robot = dir.join("without_static_robot");
+        std::fs::create_dir_all(&with_static_robot).unwrap();
+        std::fs::create_dir_all(&without_static_robot).unwrap();
+
+        collect_site_meshes(
+            &mut world,
+            site,
+            &with_static_robot,
+            SdfExportOptions {
+                exclude_robots: false,
+            },
+        )
+        .unwrap();
+        collect_site_meshes(
+            &mut world,
+            site,
+            &without_static_robot,
+            SdfExportOptions {
+                exclude_robots: true,
+            },
+        )
+        .unwrap();
+        let level_with_len = std::fs::metadata(with_static_robot.join("level_4_visual.glb"))
+            .unwrap()
+            .len();
+        let level_without_len = std::fs::metadata(without_static_robot.join("level_4_visual.glb"))
+            .unwrap()
+            .len();
+        assert!(
+            level_without_len < level_with_len,
+            "expected static robot mesh to be omitted from level_4_visual.glb ({level_without_len} vs {level_with_len})"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

@@ -1957,7 +1957,10 @@ pub fn save_site(world: &mut World) {
                 // supporting multiple sites being open in one app.
                 world.resource_mut::<SiteChanged>().0 = false;
             }
-            ExportFormat::Sdf { base_sdf_path } => {
+            ExportFormat::Sdf {
+                base_sdf_path,
+                options,
+            } => {
                 // TODO(luca) reduce code duplication with default exporting
 
                 // Make sure to generate the site before anything else, because
@@ -2024,18 +2027,19 @@ pub fn save_site(world: &mut World) {
                     error!("Unable to create folder {}: {e}", meshes_dir.display());
                     continue;
                 }
-                if let Err(e) = collect_site_meshes(world, save_event.site, &meshes_dir) {
+                if let Err(e) = collect_site_meshes(world, save_event.site, &meshes_dir, options) {
                     error!("Unable to collect site meshes: {e}");
                     continue;
                 }
 
-                let sdf = match site.to_sdf_with_base_xml(base_sdf_xml.as_deref()) {
-                    Ok(sdf) => sdf,
-                    Err(err) => {
-                        error!("Unable to convert site to sdf: {err}");
-                        continue;
-                    }
-                };
+                let sdf =
+                    match site.to_sdf_with_base_xml_and_options(base_sdf_xml.as_deref(), options) {
+                        Ok(sdf) => sdf,
+                        Err(err) => {
+                            error!("Unable to convert site to sdf: {err}");
+                            continue;
+                        }
+                    };
                 let f = match std::fs::File::create(&sdf_path) {
                     Ok(f) => f,
                     Err(err) => {
@@ -2512,13 +2516,74 @@ mod tests {
         );
         assert_eq!(
             run_headless_check(
-                Some(out_dir_str),
+                Some(out_dir_str.clone()),
                 None,
                 BaseSdf::Xml(valid_sdf_xml.to_owned()),
                 false,
             ),
             Some(AppExit::Success)
         );
+
+        // 15. HeadlessExportState forwards SdfExportOptions (both default false and true) to SaveSite
+        for expected_exclude_robots in [false, true] {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                bevy::state::app::StatesPlugin,
+                crossflow::CrossflowPlugin::default(),
+            ))
+            .init_state::<AppState>()
+            .init_resource::<CurrentWorkspace>()
+            .init_resource::<FileDialogServices>()
+            .init_resource::<WorkspaceSavingServices>()
+            .init_resource::<SiteLoadingServices>()
+            .add_event::<SaveSite>()
+            .add_event::<LoadSite>()
+            .add_event::<ImportNavGraphs>()
+            .add_event::<CreateNewWorkspace>()
+            .insert_resource(Autoload {
+                filename: None,
+                import: None,
+            })
+            .insert_resource(
+                site::HeadlessExportState::new(Some(out_dir_str.clone()), None, false, None, None)
+                    .with_sdf_export_options(rmf_site_format::SdfExportOptions {
+                        exclude_robots: expected_exclude_robots,
+                    }),
+            )
+            .add_systems(Update, site::headless_export);
+
+            let site_entity = app
+                .world_mut()
+                .spawn((NameOfSite("test".to_owned()), BaseSdf::Default))
+                .id();
+            app.world_mut().resource_mut::<CurrentWorkspace>().root = Some(site_entity);
+            app.world_mut()
+                .resource_mut::<NextState<AppState>>()
+                .set(AppState::SiteEditor);
+
+            let mut captured_exclude_robots = None;
+            let mut exit_status = None;
+            for _ in 0..20 {
+                app.update();
+                for save_event in app.world_mut().resource_mut::<Events<SaveSite>>().drain() {
+                    if let ExportFormat::Sdf { options, .. } = save_event.format {
+                        captured_exclude_robots = Some(options.exclude_robots);
+                    }
+                }
+                if let Some(exit) = app
+                    .world_mut()
+                    .resource_mut::<Events<AppExit>>()
+                    .drain()
+                    .next()
+                {
+                    exit_status = Some(exit);
+                    break;
+                }
+            }
+            assert_eq!(exit_status, Some(AppExit::Success));
+            assert_eq!(captured_exclude_robots, Some(expected_exclude_robots));
+        }
 
         let _ = std::fs::remove_dir_all(target_test_dir);
     }
