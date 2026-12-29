@@ -78,6 +78,7 @@ pub struct SdfExportMenu {
     pub xml_validation: Result<(), String>,
     pub load_xml_error: Option<String>,
     pub choosing_file: Option<(FileChoiceTarget, Task<Option<PathBuf>>)>,
+    pub exclude_robots: bool,
 }
 
 impl SdfExportMenu {
@@ -161,6 +162,7 @@ impl FromWorld for SdfExportMenu {
             xml_validation: Err(String::new()),
             load_xml_error: None,
             choosing_file: None,
+            exclude_robots: false,
         }
     }
 }
@@ -393,6 +395,15 @@ fn show_sdf_export_settings_dialog(
                     }
                 }
             }
+
+            ui.separator();
+            ui.checkbox(
+                &mut sdf_menu.exclude_robots,
+                "Exclude robots from exported SDF",
+            )
+            .on_hover_text(
+                "Skip model instances whose description has the Robot property when exporting to SDF.",
+            );
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {

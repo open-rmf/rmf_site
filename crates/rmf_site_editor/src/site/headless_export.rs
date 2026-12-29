@@ -28,7 +28,7 @@ use crate::{
     Autoload, WorkspaceLoader,
 };
 use crossflow::Promise;
-use rmf_site_format::{BaseSdf, NameOfSite};
+use rmf_site_format::{BaseSdf, NameOfSite, SdfExportOptions};
 
 /// Manages a simple state machine where we:
 ///   * Wait for a few iterations,
@@ -47,6 +47,7 @@ pub struct HeadlessExportState {
     sdf_target_path: Option<String>,
     sdf_base_path: Option<String>,
     override_base_sdf: bool,
+    sdf_export_options: SdfExportOptions,
     nav_target_path: Option<String>,
     save_target_path: Option<String>,
     loading: Option<Promise<()>>,
@@ -67,10 +68,16 @@ impl HeadlessExportState {
             sdf_target_path,
             sdf_base_path,
             override_base_sdf,
+            sdf_export_options: SdfExportOptions::default(),
             nav_target_path,
             save_target_path,
             loading: None,
         }
+    }
+
+    pub fn with_sdf_export_options(mut self, options: SdfExportOptions) -> Self {
+        self.sdf_export_options = options;
+        self
     }
 }
 
@@ -216,7 +223,11 @@ pub fn headless_export(
                         .sdf_base_path
                         .as_ref()
                         .map(std::path::PathBuf::from);
-                    workspace_saver.export_sdf_to_path(path, base_path);
+                    workspace_saver.export_sdf_to_path(
+                        path,
+                        base_path,
+                        export_state.sdf_export_options,
+                    );
                 }
 
                 if let Some(nav_target_path) = &export_state.nav_target_path {

@@ -112,6 +112,13 @@ pub struct CommandLineArgs {
         arg(long, default_value_t = false, requires = "export_sdf")
     )]
     pub override_base_sdf: bool,
+    /// Exclude model instances whose affiliated model description has the Robot property when
+    /// exporting to SDF.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        arg(long, default_value_t = false, requires = "export_sdf")
+    )]
+    pub exclude_robots: bool,
 }
 
 #[derive(Clone, Default, Eq, PartialEq, Debug, Hash, States)]
@@ -161,6 +168,9 @@ pub struct SiteEditor {
     /// Whether to override a base SDF already saved in the site file when
     /// `base_sdf` is specified.
     override_base_sdf: bool,
+    /// Whether to exclude model instances whose description has the Robot property when exporting
+    /// to SDF.
+    exclude_robots: bool,
     /// Contains Some(path) if the site editor is running in headless mode
     /// exporting its nav graphs.
     export_nav: Option<String>,
@@ -180,6 +190,7 @@ impl SiteEditor {
         let mut _export_sdf = None;
         let mut _base_sdf = None;
         let mut _override_base_sdf = false;
+        let mut _exclude_robots = false;
         let mut _export_nav = None;
         let mut autoload = None;
 
@@ -195,6 +206,7 @@ impl SiteEditor {
             _export_sdf = command_line_args.export_sdf;
             _base_sdf = command_line_args.base_sdf;
             _override_base_sdf = command_line_args.override_base_sdf;
+            _exclude_robots = command_line_args.exclude_robots;
             _export_nav = command_line_args.export_nav;
         }
 
@@ -202,6 +214,7 @@ impl SiteEditor {
             export_sdf: _export_sdf,
             base_sdf: _base_sdf,
             override_base_sdf: _override_base_sdf,
+            exclude_robots: _exclude_robots,
             export_nav: _export_nav,
             autoload,
             save_as_path: None,
@@ -220,6 +233,11 @@ impl SiteEditor {
 
     pub fn override_base_sdf(mut self, override_base: bool) -> Self {
         self.override_base_sdf = override_base;
+        self
+    }
+
+    pub fn exclude_robots(mut self, exclude: bool) -> Self {
+        self.exclude_robots = exclude;
         self
     }
 
@@ -367,13 +385,18 @@ impl Plugin for SiteEditor {
             app.add_plugins(ScheduleRunnerPlugin::run_loop(
                 std::time::Duration::from_secs_f64(1.0 / 10.0),
             ));
-            app.insert_resource(site::HeadlessExportState::new(
-                self.export_sdf.clone(),
-                self.base_sdf.clone(),
-                self.override_base_sdf,
-                self.export_nav.clone(),
-                self.save_as_path.clone(),
-            ));
+            app.insert_resource(
+                site::HeadlessExportState::new(
+                    self.export_sdf.clone(),
+                    self.base_sdf.clone(),
+                    self.override_base_sdf,
+                    self.export_nav.clone(),
+                    self.save_as_path.clone(),
+                )
+                .with_sdf_export_options(rmf_site_format::SdfExportOptions {
+                    exclude_robots: self.exclude_robots,
+                }),
+            );
             app.add_systems(Last, site::headless_export);
         }
     }
@@ -414,5 +437,27 @@ mod tests {
         assert_eq!(args.export_sdf.as_deref(), Some("out_dir"));
         assert_eq!(args.base_sdf.as_deref(), Some("base.sdf"));
         assert!(args.override_base_sdf);
+        assert!(!args.exclude_robots);
+    }
+
+    #[test]
+    fn cli_exclude_robots_requires_export_sdf() {
+        assert!(CommandLineArgs::try_parse_from([
+            "rmf_site_editor",
+            "office.site.json",
+            "--exclude-robots",
+        ])
+        .is_err());
+
+        let args = CommandLineArgs::try_parse_from([
+            "rmf_site_editor",
+            "office.site.json",
+            "--export-sdf",
+            "out_dir",
+            "--exclude-robots",
+        ])
+        .unwrap();
+        assert_eq!(args.export_sdf.as_deref(), Some("out_dir"));
+        assert!(args.exclude_robots);
     }
 }
